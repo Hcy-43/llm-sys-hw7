@@ -25,7 +25,11 @@ def init_kv_cache(
         zero-initialized to shape [B, max_seq_len, n_kv_heads, head_dim] and `dtype`.
     """
     # BEGIN Part 2.1
-    raise NotImplementedError("Implement Part 2.1")
+    shape = (batch_size, max_seq_len, config.n_kv_heads, config.head_dim)
+    return tuple(
+        LayerKVCache(jnp.zeros(shape, dtype=dtype), jnp.zeros(shape, dtype=dtype))
+        for _ in range(config.n_layers)
+    )
     # END Part 2.1
 
 
@@ -53,5 +57,9 @@ def update_kv_cache(
           (e.g., via `jax.lax.dynamic_update_slice`).
     """
     # BEGIN Part 2.2
-    raise NotImplementedError("Implement Part 2.2")
+    start = (0, cache_index, 0, 0)
+    return LayerKVCache(
+        jax.lax.dynamic_update_slice(layer_cache.k, k_new.astype(layer_cache.k.dtype), start),
+        jax.lax.dynamic_update_slice(layer_cache.v, v_new.astype(layer_cache.v.dtype), start),
+    )
     # END Part 2.2

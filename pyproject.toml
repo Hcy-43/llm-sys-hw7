@@ -1,0 +1,16 @@
+[project]
+name = "llmsys-hw7"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+requires-python = ">=3.14"
+dependencies = [
+    "jax>=0.12.1",
+]
+
+[project.scripts]
+llmsys-hw7 = "llmsys_hw7:main"
+
+[build-system]
+requires = ["uv_build>=0.12.7,<0.13.0"]
+build-backend = "uv_build"

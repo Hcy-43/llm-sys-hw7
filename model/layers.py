@@ -36,7 +36,10 @@ def rms_norm(x: jax.Array, weight: jax.Array, eps: float = 1e-6) -> jax.Array:
         Accumulate normalization in float32 and cast back to `x.dtype` (preserving bfloat16).
     """
     # BEGIN Part 1.1
-    raise NotImplementedError("Implement Part 1.1")
+    x_f32 = x.astype(jnp.float32)
+    mean_square = jnp.mean(jnp.square(x_f32), axis=-1, keepdims=True)
+    normalized = x_f32 * jax.lax.rsqrt(mean_square + eps)
+    return (normalized * weight.astype(jnp.float32)).astype(x.dtype)
     # END Part 1.1
 
 
@@ -62,7 +65,11 @@ def apply_rope(
         relative-position inner products.
     """
     # BEGIN Part 1.2
-    raise NotImplementedError("Implement Part 1.2")
+    first, second = jnp.split(x.astype(jnp.float32), 2, axis=-1)
+    c = cos[positions].astype(jnp.float32)[:, :, None, :]
+    s = sin[positions].astype(jnp.float32)[:, :, None, :]
+    rotated = jnp.concatenate((first * c - second * s, first * s + second * c), axis=-1)
+    return rotated.astype(x.dtype)
     # END Part 1.2
 
 
@@ -84,5 +91,6 @@ def swiglu_mlp(
         Output activations of shape [B, T, d_model].
     """
     # BEGIN Part 1.3
-    raise NotImplementedError("Implement Part 1.3")
+    gate = jax.nn.silu(x @ w_gate)
+    return (gate * (x @ w_up)) @ w_down
     # END Part 1.3

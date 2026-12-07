@@ -38,7 +38,27 @@ def transformer_block(
         (out, new_layer_cache) where `out` has shape [B, T, d_model].
     """
     # BEGIN Part 4.1
-    raise NotImplementedError("Implement Part 4.1")
+    batch_size, query_len, _ = x.shape
+    normed = rms_norm(x, layer_params["attn_norm"], config.rms_norm_eps)
+    q = (normed @ layer_params["w_q"]).reshape(
+        batch_size, query_len, config.n_heads, config.head_dim
+    )
+    k = (normed @ layer_params["w_k"]).reshape(
+        batch_size, query_len, config.n_kv_heads, config.head_dim
+    )
+    v = (normed @ layer_params["w_v"]).reshape(
+        batch_size, query_len, config.n_kv_heads, config.head_dim
+    )
+    q = apply_rope(q, positions, cos, sin)
+    k = apply_rope(k, positions, cos, sin)
+    new_cache = update_kv_cache(layer_cache, k, v, cache_index)
+    attn_out = gqa_attention(q, new_cache.k, new_cache.v, attn_mask)
+    x = x + attn_out.reshape(batch_size, query_len, config.d_model) @ layer_params["w_o"]
+    normed = rms_norm(x, layer_params["mlp_norm"], config.rms_norm_eps)
+    x = x + swiglu_mlp(
+        normed, layer_params["w_gate"], layer_params["w_up"], layer_params["w_down"]
+    )
+    return x, new_cache
     # END Part 4.1
 
 
@@ -73,7 +93,28 @@ def prefill(
         - Support both tied (`embed_tokens.T`) and untied (`lm_head`) output projections.
     """
     # BEGIN Part 4.2
-    raise NotImplementedError("Implement Part 4.2")
+    batch_size, prompt_len = prompt_ids.shape
+    prompt_mask = prompt_mask.astype(jnp.bool_)
+    token_counts = jnp.cumsum(prompt_mask, axis=1, dtype=jnp.int32)
+    positions = jnp.where(prompt_mask, token_counts - 1, 0)
+    next_positions = jnp.sum(prompt_mask, axis=1, keepdims=True, dtype=jnp.int32)
+    cache_valid_mask = jnp.zeros((batch_size, max_seq_len), dtype=jnp.bool_)
+    cache_valid_mask = cache_valid_mask.at[:, :prompt_len].set(prompt_mask)
+    attn_mask = make_attention_mask(cache_valid_mask, 0, prompt_len)
+
+    x = params["embed_tokens"][prompt_ids]
+    cache = init_kv_cache(config, batch_size, max_seq_len, dtype=x.dtype)
+    new_cache = []
+    for layer_params, layer_cache in zip(params["layers"], cache):
+        x, layer_cache = transformer_block(
+            x, layer_params, layer_cache, positions, cos, sin, 0, attn_mask, config
+        )
+        new_cache.append(layer_cache)
+
+    x = rms_norm(x, params["final_norm"], config.rms_norm_eps)
+    lm_head = params["embed_tokens"].T if config.tie_word_embeddings else params["lm_head"]
+    logits = x @ lm_head
+    return logits, tuple(new_cache), cache_valid_mask, next_positions
     # END Part 4.2
 
 
@@ -110,5 +151,18 @@ def decode_step(
         and must trace only once under `@jax.jit` across consecutive decode steps.
     """
     # BEGIN Part 4.3
-    raise NotImplementedError("Implement Part 4.3")
+    new_valid_mask = cache_valid_mask.at[:, cache_index].set(True)
+    attn_mask = make_attention_mask(new_valid_mask, cache_index, 1)
+    x = params["embed_tokens"][token_ids]
+    new_cache = []
+    for layer_params, layer_cache in zip(params["layers"], cache):
+        x, layer_cache = transformer_block(
+            x, layer_params, layer_cache, positions, cos, sin, cache_index, attn_mask, config
+        )
+        new_cache.append(layer_cache)
+
+    x = rms_norm(x, params["final_norm"], config.rms_norm_eps)
+    lm_head = params["embed_tokens"].T if config.tie_word_embeddings else params["lm_head"]
+    logits = x @ lm_head
+    return logits, tuple(new_cache), new_valid_mask
     # END Part 4.3

@@ -23,7 +23,10 @@ def make_attention_mask(
         `s <= cache_index + t`.
     """
     # BEGIN Part 3.1
-    raise NotImplementedError("Implement Part 3.1")
+    key_slots = jnp.arange(cache_valid_mask.shape[1])
+    query_slots = cache_index + jnp.arange(query_len)
+    causal_mask = key_slots[None, :] <= query_slots[:, None]
+    return cache_valid_mask.astype(jnp.bool_)[:, None, None, :] & causal_mask[None, None, :, :]
     # END Part 3.1
 
 
@@ -52,5 +55,20 @@ def gqa_attention(
           (from left-padding) must produce finite values (no NaN/Inf).
     """
     # BEGIN Part 3.2
-    raise NotImplementedError("Implement Part 3.2")
+    batch_size, query_len, n_heads, head_dim = q.shape
+    n_kv_heads = k_cache.shape[2]
+    n_groups = n_heads // n_kv_heads
+    # Share each KV head across its query group without repeating the KV cache.
+    grouped_q = q.astype(jnp.float32).reshape(
+        batch_size, query_len, n_kv_heads, n_groups, head_dim
+    )
+    scores = jnp.einsum("bthgd,bshd->bhgts", grouped_q, k_cache.astype(jnp.float32))
+    scores = scores * (head_dim ** -0.5)
+    mask = attn_mask[:, :, None, :, :]
+    # All-masked padding rows use uniform attention, matching the golden fixtures.
+    # A finite sentinel avoids the NaNs that softmax([-inf, ...]) would produce.
+    scores = jnp.where(mask, scores, jnp.finfo(jnp.float32).min)
+    weights = jax.nn.softmax(scores, axis=-1)
+    out = jnp.einsum("bhgts,bshd->bthgd", weights, v_cache.astype(jnp.float32))
+    return out.reshape(batch_size, query_len, n_heads, head_dim).astype(q.dtype)
     # END Part 3.2
